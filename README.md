@@ -117,4 +117,4 @@ The cluster and the learning path come from Lauro Müller's
 ([starter repo](https://github.com/lm-academy/eks-foundations-starter)). The observability concepts come from the
 courses *Kubernetes Monitoring with Prometheus*, *Prometheus and Grafana: Visualizing Application Performance* and
 *DevOps Foundations: Monitoring and Observability*. This repository is a personal extension and is not affiliated
-with those courses.
+with those courses and I did the integration for this project.
