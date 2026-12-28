@@ -1,0 +1,19 @@
+# nginx's built-in counters (stub_status) on port 8080, only for the exporter next to it (not in any Service).
+# Mounted into the course's nginx container by nginx-exporter-patch.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-status
+  labels:
+    app: nginx
+data:
+  status.conf: |
+    server {
+      listen 8080;
+      location /stub_status {
+        stub_status;
+        access_log off;
+        allow 127.0.0.1;
+        deny all;
+      }
+    }

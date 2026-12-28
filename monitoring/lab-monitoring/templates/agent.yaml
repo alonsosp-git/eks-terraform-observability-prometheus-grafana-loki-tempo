@@ -1,0 +1,65 @@
+# The in-cluster collector: Prometheus in AGENT mode (scrape + remote_write only; no local queries, rules or long
+# storage). It discovers targets through every ServiceMonitor / PodMonitor in the cluster and sends the samples to the
+# Amazon Managed Service for Prometheus workspace, signed with SigV4 by the role of its service account (EKS Pod Identity).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.serviceAccountName }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-prometheus-agent
+rules:
+  - apiGroups: [""]
+    resources: [nodes, nodes/metrics, services, endpoints, pods, configmaps]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  - nonResourceURLs: [/metrics, /metrics/cadvisor]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-prometheus-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-prometheus-agent
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.serviceAccountName }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: PrometheusAgent
+metadata:
+  name: agent
+spec:
+  replicas: 1
+  serviceAccountName: {{ .Values.serviceAccountName }}
+  scrapeInterval: {{ .Values.scrapeInterval }}
+  externalLabels:
+    cluster: {{ .Values.cluster | quote }}
+  # every ServiceMonitor / PodMonitor in every namespace (kubelet, API server, CoreDNS, node-exporter,
+  # kube-state-metrics from kube-prometheus-stack, and nginx below)
+  serviceMonitorSelector: {}
+  serviceMonitorNamespaceSelector: {}
+  podMonitorSelector: {}
+  podMonitorNamespaceSelector: {}
+  remoteWrite:
+    - url: {{ required "remoteWriteUrl is required" .Values.remoteWriteUrl | quote }}
+      sigv4:
+        region: {{ .Values.region | quote }}
+      queueConfig:
+        capacity: 2500
+        maxShards: 10
+        maxSamplesPerSend: 1000
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }

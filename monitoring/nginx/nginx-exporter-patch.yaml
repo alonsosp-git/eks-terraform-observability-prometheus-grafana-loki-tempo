@@ -1,0 +1,28 @@
+# Strategic-merge patch for the nginx Deployment of the EKS Foundations course (k8s/nginx-deployment.yaml, not part
+# of this repository). It leaves the course file untouched and adds, on the running Deployment:
+#   - the stub_status config (ConfigMap nginx-status) mounted into the existing "nginx" container
+#   - a Prometheus exporter sidecar: turns stub_status into metrics (nginx_up, nginx_http_requests_total,
+#     nginx_connections_*) on port 9113, scraped through the Service nginx-metrics (ServiceMonitor "nginx")
+# Apply with: bash monitoring/nginx/enable-nginx-metrics.sh
+spec:
+  template:
+    spec:
+      containers:
+        - name: nginx
+          volumeMounts:
+            - name: status
+              mountPath: /etc/nginx/conf.d/status.conf
+              subPath: status.conf
+        - name: exporter
+          image: nginx/nginx-prometheus-exporter:1.4.1
+          args: ["--nginx.scrape-uri=http://127.0.0.1:8080/stub_status"]
+          ports:
+            - name: metrics
+              containerPort: 9113
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      volumes:
+        - name: status
+          configMap:
+            name: nginx-status

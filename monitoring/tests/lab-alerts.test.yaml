@@ -1,0 +1,46 @@
+# Unit tests of the lab's alerting rules (course: "Testing alerting rules"). Run:  bash monitoring/test-rules.sh
+# (it runs promtool inside the Prometheus pod, so nothing has to be installed).
+rule_files:
+  - lab-alerts.rules.yaml
+evaluation_interval: 15s
+tests:
+  - name: NodeHighCPU fires when a node is 90% busy for 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{mode="idle",instance="node-1",cpu="0"}'
+        values: '0+6x15'          # 6 s idle per minute = 10% idle = 90% busy
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeHighCPU
+        exp_alerts: []            # not yet: it has to last 5 minutes
+      - eval_time: 12m
+        alertname: NodeHighCPU
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: node-1 }
+            exp_annotations:
+              summary: "Node node-1 CPU above 80%"
+              description: "CPU busy 90% for 5 minutes."
+  - name: NginxDown fires when the exporter reports nginx_up 0
+    interval: 15s
+    input_series:
+      - series: 'nginx_up{pod="nginx-a"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NginxDown
+        exp_alerts:
+          - exp_labels: { severity: critical, pod: nginx-a }
+            exp_annotations:
+              summary: "nginx pod nginx-a does not answer its exporter"
+  - name: NginxHighRequestRate fires above 5 requests per second
+    interval: 15s
+    input_series:
+      - series: 'nginx_http_requests_total{pod="nginx-a"}'
+        values: '0+150x40'        # 150 requests every 15 s = 10 requests/s
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NginxHighRequestRate
+        exp_alerts:
+          - exp_labels: { severity: info }
+            exp_annotations:
+              summary: "nginx serves 10.0 requests/s (threshold 5)"

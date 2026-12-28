@@ -1,0 +1,17 @@
+# ClusterIP Service for the exporter only: Prometheus finds it through the ServiceMonitor "nginx"
+# (selector app=nginx, monitoring=true, port name "metrics")
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-metrics
+  labels:
+    app: nginx
+    monitoring: "true"
+spec:
+  type: ClusterIP
+  selector:
+    app: nginx
+  ports:
+    - name: metrics
+      port: 9113
+      targetPort: metrics

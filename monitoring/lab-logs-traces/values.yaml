@@ -1,0 +1,56 @@
+# Logs and traces (installed by terraform/logs_traces.tf, release "lab-logs-traces", namespace monitoring)
+#
+#   pods' stdout/stderr ──► OpenTelemetry Collector (DaemonSet, filelog) ──► Loki  (logs)   ──► S3 bucket
+#   best-bags (OTel SDK) ──► OpenTelemetry Collector (OTLP 4317/4318) ─────► Tempo (traces) ──► S3 bucket
+#   best-bags /metrics   ──► Prometheus agent (ServiceMonitor) ───────────► Amazon Managed Service for Prometheus
+#
+#   Grafana ──► Loki / Tempo:
+#     self-managed Grafana (in the cluster): the ClusterIP Services loki / tempo
+#     Amazon Managed Grafana (VPC connection): loki-gateway / tempo-gateway, INTERNAL Network Load Balancers
+images:
+  loki: grafana/loki:3.5.0
+  tempo: grafana/tempo:2.7.2
+  collector: otel/opentelemetry-collector-contrib:0.120.0
+  node: node:22-alpine
+  busybox: busybox:1.36
+cluster: eks-foundations
+
+# Where Loki and Tempo keep their data:
+#   s3     (default, the production pattern) - chunks / blocks in an S3 bucket each; survives pod restarts,
+#          node replacement and cluster stop/start. Credentials: EKS Pod Identity (service accounts loki / tempo).
+#   local  - an emptyDir in the pod; lost when the pod is rescheduled (cheapest, for a quick test)
+storage:
+  type: s3
+  region: us-east-1
+  lokiBucket: ""
+  tempoBucket: ""
+
+loki:
+  serviceAccountName: loki
+  retention: 168h           # 7 days (the compactor deletes older data; the S3 lifecycle rule is a backstop)
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+tempo:
+  serviceAccountName: tempo
+  retention: 48h
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 1Gi }
+collector:
+  resources:
+    requests: { cpu: 25m, memory: 96Mi }
+    limits: { memory: 256Mi }
+
+# Amazon Managed Grafana only: one internal NLB per backend (built-in AWS cloud provider, private subnets tagged
+# kubernetes.io/role/internal-elb=1), reachable only from inside the VPC (sourceRanges: the VPC CIDR).
+gateway:
+  enabled: false
+  sourceRanges: []          # e.g. ["10.0.0.0/16"]
+
+app:
+  enabled: true
+  namespace: default
+  replicas: 1
+  failRate: "0.05"      # share of simulated downstream failures (errors in logs, failed spans in traces)
+  load: true            # a "shopper" container in the app pod calling it about once a second

@@ -1,0 +1,105 @@
+# Tempo - trace storage and TraceQL queries. Single binary (monolithic), receives OTLP from the OpenTelemetry
+# Collector on 4317 (gRPC) / 4318 (HTTP); Grafana queries it on 3200. Blocks go to S3 (storage.type=s3) or to an
+# emptyDir (local).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.tempo.serviceAccountName }}
+  labels: { app.kubernetes.io/name: tempo }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tempo
+data:
+  tempo.yaml: |
+    stream_over_http_enabled: true
+    server:
+      http_listen_port: 3200
+      log_level: info
+    distributor:
+      receivers:
+        otlp:
+          protocols:
+            grpc:
+              endpoint: 0.0.0.0:4317
+            http:
+              endpoint: 0.0.0.0:4318
+    ingester:
+      max_block_duration: 5m
+    compactor:
+      compaction:
+        block_retention: {{ .Values.tempo.retention }}
+    usage_report:
+      reporting_enabled: false
+    storage:
+      trace:
+        wal:
+          path: /var/tempo/wal
+      {{- if eq .Values.storage.type "s3" }}
+        backend: s3
+        s3:
+          bucket: {{ required "storage.tempoBucket is required with storage.type=s3" .Values.storage.tempoBucket }}
+          endpoint: s3.{{ .Values.storage.region }}.amazonaws.com
+          region: {{ .Values.storage.region }}
+      {{- else }}
+        backend: local
+        local:
+          path: /var/tempo/blocks
+      {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tempo
+  labels: { app.kubernetes.io/name: tempo, app.kubernetes.io/part-of: eks-foundations }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: tempo }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: tempo, app.kubernetes.io/part-of: eks-foundations }
+      annotations:
+        checksum/config: {{ printf "%v%v%v" .Values.storage .Values.tempo.retention .Values.images.tempo | sha256sum | trunc 16 | quote }}
+    spec:
+      serviceAccountName: {{ .Values.tempo.serviceAccountName }}
+      securityContext: { runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, runAsNonRoot: true }
+      containers:
+        - name: tempo
+          image: {{ .Values.images.tempo }}
+          args: ["-config.file=/etc/tempo/tempo.yaml"]
+          ports:
+            - { name: http, containerPort: 3200 }
+            - { name: otlp-grpc, containerPort: 4317 }
+            - { name: otlp-http, containerPort: 4318 }
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          volumeMounts:
+            - { name: config, mountPath: /etc/tempo }
+            - { name: data, mountPath: /var/tempo }
+          resources: {{- toYaml .Values.tempo.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap: { name: tempo }
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo
+  labels: { app.kubernetes.io/name: tempo }
+spec:
+  selector: { app.kubernetes.io/name: tempo }
+  ports:
+    - { name: http, port: 3200, targetPort: http }
+    - { name: otlp-grpc, port: 4317, targetPort: otlp-grpc }
+    - { name: otlp-http, port: 4318, targetPort: otlp-http }
+{{- if .Values.gateway.enabled }}
+---
+{{ include "lab.gateway" (dict "root" . "name" "tempo" "port" 3200) }}
+{{- end }}
