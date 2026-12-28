@@ -1,6 +1,0 @@
-apiVersion: v2
-name: lab-monitoring
-description: EKS Foundations - the in-cluster Prometheus agent (PrometheusAgent + its service account and RBAC) that remote-writes to Amazon Managed Service for Prometheus, and the nginx ServiceMonitor
-type: application
-version: 2.0.0
-appVersion: "2.0.0"
