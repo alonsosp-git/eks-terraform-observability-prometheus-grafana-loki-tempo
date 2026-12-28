@@ -1,0 +1,126 @@
+{{- if .Values.app.enabled }}
+# best-bags: the course's demo shop (Node.js). Its code is in monitoring/lab-logs-traces/app/ and comes in as a
+# ConfigMap; an init container installs the npm packages (express, prom-client, winston, OpenTelemetry) on start.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: best-bags-code
+  namespace: {{ .Values.app.namespace }}
+data:
+  package.json: |
+{{ .Files.Get "app/package.json" | indent 4 }}
+  tracing.js: |
+{{ .Files.Get "app/tracing.js" | indent 4 }}
+  app.js: |
+{{ .Files.Get "app/app.js" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: best-bags
+  namespace: {{ .Values.app.namespace }}
+  labels: { app: best-bags, app.kubernetes.io/part-of: eks-foundations }
+spec:
+  replicas: {{ .Values.app.replicas }}
+  selector:
+    matchLabels: { app: best-bags }
+  template:
+    metadata:
+      labels: { app: best-bags, monitoring: "true" }
+      annotations:
+        checksum/code: {{ printf "%s%s%s" (.Files.Get "app/package.json") (.Files.Get "app/tracing.js") (.Files.Get "app/app.js") | sha256sum | trunc 16 | quote }}
+    spec:
+      initContainers:
+        - name: npm-install
+          image: {{ .Values.images.node }}
+          workingDir: /app
+          command: ["sh", "-c", "cp /code/* /app/ && npm install --omit=dev --no-audit --no-fund --loglevel=error"]
+          volumeMounts:
+            - { name: code, mountPath: /code }
+            - { name: app, mountPath: /app }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }
+      containers:
+        - name: best-bags
+          image: {{ .Values.images.node }}
+          workingDir: /app
+          command: ["node", "-r", "./tracing.js", "app.js"]
+          env:
+            - { name: PORT, value: "8080" }
+            - { name: FAIL_RATE, value: {{ .Values.app.failRate | quote }} }
+            - { name: OTEL_SERVICE_NAME, value: best-bags }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.{{ .Release.Namespace }}.svc:4318" }
+            - { name: OTEL_EXPORTER_OTLP_PROTOCOL, value: http/protobuf }
+            - { name: OTEL_TRACES_EXPORTER, value: otlp }
+            - { name: OTEL_METRICS_EXPORTER, value: none }
+            - { name: OTEL_LOGS_EXPORTER, value: none }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "service.namespace=eks-foundations,service.version=1.0.0,deployment.environment=lab,k8s.namespace.name={{ .Values.app.namespace }},k8s.pod.name=$(POD_NAME),k8s.cluster.name={{ .Values.cluster }}"
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 25m, memory: 96Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: app, mountPath: /app }
+        {{- if .Values.app.load }}
+        # a shopper in the same pod (no extra pod: small nodes hold few pods): views a product about once a second
+        # and checks out every fourth time, so metrics, traces and logs keep coming
+        - name: shopper
+          image: {{ .Values.images.busybox }}
+          command:
+            - sh
+            - -c
+            - |
+              sleep 20
+              while true; do
+                id=$((RANDOM % 6 + 1))
+                wget -q -T 5 -O /dev/null "http://127.0.0.1:8080/products/$id" || true
+                if [ $((RANDOM % 4)) -eq 0 ]; then
+                  wget -q -T 5 -O /dev/null --header "Content-Type: application/json" \
+                    --post-data "{\"productId\":$id}" http://127.0.0.1:8080/checkout || true
+                fi
+                sleep 1
+              done
+          resources:
+            requests: { cpu: 5m, memory: 8Mi }
+            limits: { memory: 32Mi }
+        {{- end }}
+      volumes:
+        - name: code
+          configMap: { name: best-bags-code }
+        - name: app
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: best-bags
+  namespace: {{ .Values.app.namespace }}
+  labels: { app: best-bags, monitoring: "true" }
+spec:
+  selector: { app: best-bags }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+# the Prometheus agent scrapes /metrics (product_views, http_request_duration_seconds, Node.js metrics)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: best-bags
+  namespace: {{ .Values.app.namespace }}
+  labels: { app.kubernetes.io/part-of: eks-foundations }
+spec:
+  selector:
+    matchLabels: { app: best-bags, monitoring: "true" }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+{{- end }}

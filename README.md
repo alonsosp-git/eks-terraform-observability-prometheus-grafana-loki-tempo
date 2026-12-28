@@ -1,42 +1,27 @@
-# eks-Terraform-with-observability-for-real-AWS-env
-Hands-on exercise from the EKS Foundations with Terraform course, extended with observability for real AWS: Prometheus agent to Amazon Managed Prometheus, Grafana (managed or self-managed), Loki logs and Tempo traces on S3 via OpenTelemetry. Pod Identity, alerts and dashboards as code.
+# EKS Observability: Prometheus (AMP), Grafana, Loki and Tempo with Terraform
 
+Production-style observability for an **Amazon EKS** cluster on **real AWS**, built with Terraform and Helm.
+It adds metrics, logs and traces to the cluster from the
+[EKS Foundations with Terraform](https://github.com/lm-academy/eks-foundations-starter) course. It works with any
+EKS cluster that uses access entries.
 
-# EKS Observability on AWS: Prometheus (AMP), Grafana, Loki and Tempo with Terraform
+| Signal | Collected by (in the cluster) | Stored in | Viewed in |
+|---|---|---|---|
+| **Metrics** | Prometheus **agent** (Prometheus Operator), node-exporter, kube-state-metrics | **Amazon Managed Service for Prometheus** (AMP): storage, rules, Alertmanager | Grafana |
+| **Logs** | **OpenTelemetry Collector** DaemonSet (pod log files) | **Loki** → S3 | Grafana |
+| **Traces** | OpenTelemetry SDK → **OpenTelemetry Collector** (OTLP) | **Tempo** → S3 | Grafana |
 
-This project is based on the **EKS Foundations with Terraform** starter repository:
-**https://github.com/lm-academy/eks-foundations-starter/tree/main**.
+You choose where Grafana runs with one variable:
 
-Following that course, I built an Amazon EKS cluster with Terraform: VPC, IAM roles, control plane, networking
-add-ons, a Spot managed node group and CoreDNS. **On top of it, I added a complete observability stack** that
-covers all three signals (metrics, logs and traces). It follows the pattern enterprises use on AWS: lightweight
-agents in the cluster, managed or durable storage outside it, and everything defined as code.
+| `grafana_mode` | Grafana | Sign-in | How Grafana reaches Loki / Tempo |
+|---|---|---|---|
+| `managed` (default) | **Amazon Managed Grafana** workspace | AWS IAM Identity Center (SSO) | Workspace VPC connection → **internal** NLBs |
+| `self-managed` | Grafana OSS **in the cluster** (kube-prometheus-stack) | Grafana `admin` user | ClusterIP Services (nothing exposed) |
+
+Both modes use the same dashboards, alert rules and data pipeline. The only difference is where Grafana runs.
 
 ![EKS Foundations - Overview](docs/images/dashboard-overview.png)
 ![EKS Foundations - best-bags: metrics, logs and traces](docs/images/dashboard-logs-traces.png)
-
-## What I implemented
-
-| Area | What I built |
-|---|---|
-| **Metrics** | A **Prometheus agent** (Prometheus Operator, agent mode) that scrapes the kubelet/cAdvisor, API server, CoreDNS, node-exporter, kube-state-metrics, nginx and the demo app, and **remote-writes** to **Amazon Managed Service for Prometheus (AMP)** with SigV4 |
-| **Logs** | An **OpenTelemetry Collector** DaemonSet that reads every pod's log files, enriches them with Kubernetes metadata and sends them to **Loki** (OTLP), stored in **S3** |
-| **Traces** | Applications send OTLP traces to the same **OpenTelemetry Collector**, which forwards them to **Tempo**, stored in **S3** |
-| **Dashboards** | **Grafana** with two dashboards as code: a cluster/nginx **Overview** and an application dashboard that puts metrics, logs and traces side by side |
-| **Grafana, two ways** | A switch, `grafana_mode`: **Amazon Managed Grafana** (SSO with IAM Identity Center, VPC connection) or **self-managed Grafana** in the cluster |
-| **Correlation** | Click a `trace_id` in a log line to open the trace in Tempo; from a span, jump to its logs in Loki or its metrics in AMP |
-| **Alerting** | Alerting and recording rules evaluated **in AMP**, routed by AMP's **Alertmanager** (SNS-ready), and unit-tested with **promtool** |
-| **Security** | **EKS Pod Identity** for every component: no access keys in the cluster, one least-privilege IAM role per component (write metrics, query metrics, one S3 bucket each). Private, encrypted, TLS-only S3 buckets. Loki and Tempo are never exposed to the internet |
-| **Demo app** | **best-bags**, a small Node.js shop instrumented with Prometheus metrics, OpenTelemetry traces and JSON logs carrying the trace ID, plus nginx with a Prometheus exporter sidecar |
-| **Infrastructure as code** | One Terraform root module (S3 remote state) that installs everything, including the Helm releases, and removes it with `terraform destroy` |
-| **Documentation** | Eight step-by-step manuals, from prerequisites to troubleshooting (below) |
-
-### Tech stack
-
-Terraform · AWS (EKS, Amazon Managed Service for Prometheus, Amazon Managed Grafana, IAM, EKS Pod Identity, S3,
-IAM Identity Center, Network Load Balancer) · Helm · Kubernetes · Prometheus Operator / kube-prometheus-stack ·
-Prometheus (agent mode) · node-exporter · kube-state-metrics · Grafana · Loki · Tempo · OpenTelemetry Collector and
-SDK · Node.js · promtool
 
 ## Architecture
 
@@ -58,28 +43,8 @@ SDK · Node.js · promtool
    self-managed: grafana pod ─ AMP (Pod Identity, read-only) ─ Loki/Tempo via ClusterIP
 ```
 
-### Choosing where Grafana runs
-
-| `grafana_mode` | Grafana | Sign-in | How Grafana reaches Loki / Tempo |
-|---|---|---|---|
-| `managed` (default) | **Amazon Managed Grafana** workspace | AWS IAM Identity Center (SSO) | Workspace VPC connection → **internal** NLBs |
-| `self-managed` | Grafana OSS **in the cluster** (kube-prometheus-stack) | Grafana `admin` user | ClusterIP Services (nothing exposed) |
-
-Both modes use the same dashboards, data sources, alert rules and data pipeline.
-
-## Design decisions
-
-- **Agent pattern instead of a full in-cluster Prometheus.** Only collectors run in the cluster. AMP stores the
-  metrics and evaluates the rules, so losing a node doesn't lose metric history or alerting.
-- **Pod Identity rather than IRSA or access keys.** It needs no OIDC provider, and each service account maps to
-  exactly one role.
-- **S3 for Loki and Tempo.** Logs and traces survive pod restarts, node replacement and stopping the node group.
-  Lifecycle rules cap the cost.
-- **OpenTelemetry as the single pipeline** for logs and traces, so applications stay vendor-neutral.
-- **Both Grafana options, switchable.** Amazon Managed Grafana is the AWS-native enterprise option. Self-managed
-  Grafana avoids the Identity Center requirement and per-user cost, which suits labs and small teams.
-- **Everything as code.** Dashboards, data sources, alert rules and their unit tests are versioned files, not
-  manual clicks in the console.
+There are no access keys anywhere in the cluster. Each component gets its own least-privilege IAM role through
+**EKS Pod Identity**.
 
 ## Quick start
 
@@ -103,11 +68,6 @@ bash ../monitoring/urls.sh
 ```
 
 Then open Grafana and go to **Dashboards > EKS Foundations**.
-
-**Requirements:** Terraform 1.10–1.15, AWS CLI v2, kubectl, and an EKS cluster with access entries, nodes in
-private subnets with outbound internet (NAT), and `t3.medium` nodes or larger (`t3.small` allows only 11 pods per
-node). Managed mode also needs **IAM Identity Center** enabled. Details in
-[Prerequisites](docs/01-prerequisites.md).
 
 ## Manuals
 
@@ -141,27 +101,8 @@ monitoring/
   dashboards/                                Grafana dashboards (JSON, dashboards as code)
   urls.sh, query.sh, load.sh, test-rules.sh  helper scripts
 k8s/                           nginx with the Prometheus exporter sidecar (+ its metrics Service)
-docs/                          the manuals and screenshots
+docs/                          the manuals
 ```
-
-## What I learned along the way
-
-These are lessons from running the stack through repeated stop/start cycles:
-
-- **Node sizing matters.** On 2 GB nodes, the monitoring stack pushed nodes into memory pressure. Health checks
-  then timed out, and the restarts cascaded through CoreDNS and the agent. 4 GB nodes and pods spread across
-  nodes fixed it.
-- **Pod Identity credentials are injected when the pod is created.** The association must exist before the agent
-  pod starts, and a stuck pod should be deleted normally, not force-deleted.
-- **In-pod storage loses data on restart.** That is why this version stores Loki and Tempo data in S3.
-- **"No data" usually starts upstream.** Check, in order: nodes Ready → agent running → `query.sh` → data source
-  test. The checklist is in [Troubleshooting](docs/08-troubleshooting.md).
-
-## Status
-
-I developed and tested the dashboards, charts and alert rules in a local AWS emulator lab, which is where the
-screenshots come from. The Terraform targets real AWS. It passes `terraform validate`, and the Helm charts render
-to valid Kubernetes manifests. Run the "Verify" steps in each manual on your first deployment.
 
 ## Cost
 
@@ -171,6 +112,9 @@ two internal NLBs (managed mode), S3, and the extra pods on your nodes. See
 
 ## Credits
 
-The EKS cluster and the learning path come from Lauro Müller's
+The cluster and the learning path come from Lauro Müller's
 [EKS Foundations with Terraform](https://www.lauromueller.com/courses/eks-terraform) course
-([starter repo](https://github.com/lm-academy/eks-foundations-starter)). The observability concepts come from my custom additional implementation. This repository is my personal extension and is not affiliated with those courses.
+([starter repo](https://github.com/lm-academy/eks-foundations-starter)). The observability concepts come from the
+courses *Kubernetes Monitoring with Prometheus*, *Prometheus and Grafana: Visualizing Application Performance* and
+*DevOps Foundations: Monitoring and Observability*. This repository is a personal extension and is not affiliated
+with those courses.

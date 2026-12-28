@@ -1,0 +1,6 @@
+apiVersion: v2
+name: lab-logs-traces
+description: EKS Foundations - logs and traces next to the metrics - Loki (logs), Tempo (traces), the OpenTelemetry Collector (collects pod logs, receives traces) and the best-bags demo app (metrics, traces and JSON logs)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

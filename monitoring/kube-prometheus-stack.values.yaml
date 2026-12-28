@@ -1,0 +1,57 @@
+# kube-prometheus-stack, agent pattern: only what has to run INSIDE the cluster.
+#   - the Prometheus Operator (runs the Prometheus agent of lab-monitoring and reads ServiceMonitors / PodMonitors)
+#   - node-exporter (node metrics) and kube-state-metrics (state of pods, deployments, nodes ...)
+#   - the ServiceMonitors for the kubelet / cAdvisor, the API server and CoreDNS
+# No Prometheus server or Alertmanager in the cluster: metrics are stored in Amazon Managed Service for Prometheus,
+# rules and alerts run there (terraform/amp.tf). Grafana is Amazon Managed Grafana (grafana_mode = "managed") or the
+# chart's own Grafana, switched on by grafana-self-managed.values.yaml.tftpl (grafana_mode = "self-managed").
+
+# short resource names
+fullnameOverride: kps
+
+crds:
+  enabled: true
+
+prometheus:
+  enabled: false          # the agent (PrometheusAgent, monitoring/lab-monitoring) replaces the in-cluster server
+alertmanager:
+  enabled: false          # Alertmanager runs in the Amazon Managed Service for Prometheus workspace
+grafana:
+  enabled: false          # see grafana-self-managed.values.yaml.tftpl
+defaultRules:
+  create: false           # rules are evaluated by the workspace (aws_prometheus_rule_group_namespace)
+
+# EKS manages the control plane: etcd, the scheduler and the controller manager can't be scraped
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeApiServer:
+  enabled: true
+kubelet:
+  enabled: true
+coreDns:
+  enabled: true
+
+prometheusOperator:
+  admissionWebhooks:
+    enabled: false
+  tls:
+    enabled: false
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 24Mi }
+    limits: { memory: 64Mi }

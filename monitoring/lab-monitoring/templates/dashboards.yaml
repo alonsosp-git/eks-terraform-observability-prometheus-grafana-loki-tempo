@@ -1,0 +1,16 @@
+{{- /* Self-managed Grafana: one ConfigMap per dashboard, picked up by the Grafana sidecar of kube-prometheus-stack */}}
+{{- range $name, $json := .Values.dashboards }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-{{ $name }}
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: eks-foundations
+  annotations:
+    grafana_folder: {{ $.Values.dashboardFolder | quote }}
+data:
+  {{ $name }}.json: |-
+{{ $json | indent 4 }}
+{{- end }}
